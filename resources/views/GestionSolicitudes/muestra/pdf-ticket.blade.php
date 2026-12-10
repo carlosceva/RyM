@@ -77,25 +77,32 @@
                         </tr>
                     </thead>
                     <tbody>
-                        @php
-                            $productos = explode(',', $solicitud->muestraMercaderia->detalle_productos);
-                        @endphp
-                        @foreach($productos as $index => $item)
+                        @if(!empty($solicitud->muestraMercaderia->detalle_productos))
                             @php
-                                $partes = explode('-', $item);
-                                $codsai = trim($partes[0] ?? '');
-                                $producto = trim($partes[1] ?? '');
-                                $cantidad = trim($partes[2] ?? '');
-                                $medida = trim($partes[3] ?? '');
+                                // Misma interpretacion que la vista de detalle original.
+                                $productos = explode(',', $solicitud->muestraMercaderia->detalle_productos);
                             @endphp
+                            @foreach($productos as $index => $item)
+                                @php
+                                    $partes = explode('-', $item);
+                                    $medida = trim(array_pop($partes) ?? '');
+                                    $cantidad = trim(array_pop($partes) ?? '');
+                                    $codsai = trim(array_shift($partes) ?? '');
+                                    $producto = trim(implode('-', $partes));
+                                @endphp
+                                <tr>
+                                    <td>{{ $index + 1 }}</td>
+                                    <td>{{ $codsai }}</td>
+                                    <td>{{ $producto }}</td>
+                                    <td>{{ $cantidad }}</td>
+                                    <td>{{ $medida }}</td>
+                                </tr>
+                            @endforeach
+                        @else
                             <tr>
-                                <td>{{ $index + 1 }}</td>
-                                <td>{{ $codsai }}</td>
-                                <td>{{ $producto }}</td>
-                                <td>{{ $cantidad }}</td>
-                                <td>{{ $medida }}</td>
+                                <td colspan="5">No hay productos registrados.</td>
                             </tr>
-                        @endforeach
+                        @endif
                     </tbody>
                 </table>
             </div>
