@@ -54,6 +54,16 @@ class ExtraMensaje
                     $link
                 ],
             ],
+            'caja_ejecutar' => [
+                'template' => 'enlace_solicitud_ejecutar',
+                'params' => [
+                    'Extras',
+                    $solicitud->id_visible,
+                    $solicitud->fecha_autorizacion?->format('d/m/Y H:i') ?? now()->format('d/m/Y H:i'),
+                    $solicitud->autorizador->name ?? 'Gerencia',
+                    $link,
+                ],
+            ],
             'ejecutar' => [
                 'template' => 'enlace_solicitud_ejecutar',
                 'params' => [

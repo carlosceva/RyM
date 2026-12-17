@@ -43,7 +43,7 @@ class ExtrasController extends Controller
                 $solicitudes = $query->get();
             }
 
-            // 🧾 Aux Contable → solo Personal de apoyo
+            // Auxiliar contable registra únicamente solicitudes de Personal de apoyo.
             elseif ($user->hasRole('Auxiliar contable')) {
                 $solicitudes = $query
                     ->whereHas('extra', function ($q) {
@@ -52,13 +52,9 @@ class ExtrasController extends Controller
                     ->get();
             }
 
-            // 🏢 Gerencia y Cajero → todo menos Personal de apoyo
+            // Gerencia y el personal de registro/ejecución pueden ver todos los tipos.
             else {
-                $solicitudes = $query
-                    ->whereHas('extra', function ($q) {
-                        $q->where('tipo_extra', '!=', 'Personal de apoyo');
-                    })
-                    ->get();
+                $solicitudes = $query->get();
             }
 
         } else {
@@ -88,7 +84,7 @@ class ExtrasController extends Controller
         // Validación de los campos
         $request->validate([
             'tipo' => 'required|string',
-            'tipo_extra' => 'required|string',
+            'tipo_extra' => 'required|string|in:Almuerzos,Horas extras,Personal de apoyo',
             'glosa' => 'nullable|string',
         ]);
 
@@ -98,17 +94,15 @@ class ExtrasController extends Controller
 
         try {
 
-            $esPersonalApoyo = $request->tipo_extra === 'Personal de apoyo';
-
             // Crear la solicitud
             $solicitud = Solicitud::create([
                 'id_usuario' => auth()->user()->id,
                 'tipo' => $request->tipo,
                 'fecha_solicitud' => now(),
-                'estado' => $esPersonalApoyo ? 'confirmada' : 'pendiente',
+                'estado' => 'pendiente',
                 'glosa' => $request->glosa,
-                'fecha_autorizacion' => $esPersonalApoyo ? now() : null,
-                'id_autorizador' => $esPersonalApoyo ? Auth::id() : null,
+                'fecha_autorizacion' => null,
+                'id_autorizador' => null,
             ]);
 
             // Insertar en solicitud_cambios_mercaderia
@@ -118,18 +112,9 @@ class ExtrasController extends Controller
                 'fecha_solicitud' => now(),
             ]);
 
-            // después de crear Extras
-            if ($solicitud->extra->tipo_extra === 'Personal de apoyo') {
-                // flujo: Contabilidad -> Cajero
-
-                $etapa_inicial = 'aprobar';
-            } else {
-                // flujo: Gerencia -> Cajero
-                $etapa_inicial = 'crear';
-            }
-
-            // enviar notificación usando la etapa correspondiente
-            $notificador->notificar($solicitud, $etapa_inicial);
+            // Todas las solicitudes requieren aprobación de Gerencia.
+            // En Personal de apoyo, Contabilidad registra después de la aprobación de Gerencia; no lo aprueba.
+            $notificador->notificar($solicitud, 'crear');
 
             DB::commit();
 
@@ -149,28 +134,32 @@ class ExtrasController extends Controller
             'accion' => 'required|in:aprobar,rechazar',
             'observacion' => 'nullable|string',
         ]);
+
+        $user = Auth::user();
+        $permisoRequerido = $request->accion === 'aprobar' ? 'Extra_aprobar' : 'Extra_reprobar';
+        abort_unless(
+            $user && !$user->hasRole('Auxiliar contable') && $user->can($permisoRequerido),
+            403,
+            'La revisión de solicitudes de extras corresponde a Gerencia.'
+        );
     
         // Obtenemos la solicitud
         $solicitud = Solicitud::findOrFail($request->solicitud_id);
     
-        // Asignamos el autorizador y la fecha de autorización
-        $solicitud->id_autorizador = Auth::id();
-        $solicitud->fecha_autorizacion = now();
+        if ($solicitud->tipo !== 'Extras' || $solicitud->estado !== 'pendiente') {
+            return redirect()->route('Extras.index')->with('error', 'Solo se pueden revisar solicitudes de extras pendientes.');
+        }
     
         // Actualizamos el estado dependiendo de la acción
         if ($request->accion === 'aprobar') {
-            $solicitud->estado = 'confirmada';
-
-            $solicitud->extra->id_confirmador = Auth::id();
-            $solicitud->extra->fecha_confirmacion = now();
-            $solicitud->extra->save();
-
-            $notificador->notificar(solicitud: $solicitud, etapa: 'confirmar');
+            $solicitud->estado = 'aprobada';
+            $solicitud->id_autorizador = Auth::id();
+            $solicitud->fecha_autorizacion = now();
 
         } elseif ($request->accion === 'rechazar') {
             $solicitud->estado = 'rechazada';
-
-            $notificador->notificar(solicitud: $solicitud,etapa: 'reprobar');
+            $solicitud->id_autorizador = Auth::id();
+            $solicitud->fecha_autorizacion = now();
         }
     
         // Si se proporciona una observación, la guardamos
@@ -180,6 +169,15 @@ class ExtrasController extends Controller
     
         // Guardamos los cambios en la base de datos
         $solicitud->save();
+
+        if ($request->accion === 'aprobar') {
+            $etapaSiguiente = $solicitud->extra->tipo_extra === 'Personal de apoyo'
+                ? 'aprobar'
+                : 'caja_ejecutar';
+            $notificador->notificar(solicitud: $solicitud, etapa: $etapaSiguiente);
+        } else {
+            $notificador->notificar(solicitud: $solicitud, etapa: 'reprobar');
+        }
     
         // Redirigimos al usuario con un mensaje de éxito
         return redirect()->route('Extras.index')->with('success', 'La solicitud ha sido ' . $solicitud->estado . ' correctamente.');
@@ -187,26 +185,22 @@ class ExtrasController extends Controller
 
     public function ejecutar($id, NotificadorSolicitudService $notificador)
     {
-        
         $solicitud = Solicitud::findOrFail($id);
-
         $esPersonalApoyo = $solicitud->extra->tipo_extra === 'Personal de apoyo';
-    
-        // Solo puede ejecutarse si está aprobada y aún no ha sido ejecutada
-        if ($solicitud->estado !== 'confirmada') {
-            return back()->with('error', 'Solo las solicitudes confirmadas pueden ser ejecutadas.');
+
+        abort_unless(Auth::user()->can('Extra_ejecutar'), 403);
+
+        // Caja ejecuta directamente almuerzos y horas extras aprobados.
+        // Personal de apoyo debe registrarse primero en Auxiliar Contable.
+        $estadoRequerido = $esPersonalApoyo ? 'confirmada' : 'aprobada';
+        if ($solicitud->estado !== $estadoRequerido) {
+            return back()->with('error', $esPersonalApoyo
+                ? 'Personal de apoyo debe registrarse antes de su ejecución.'
+                : 'Solo las solicitudes aprobadas pueden ser ejecutadas.');
         }
     
         if ($solicitud->ejecucion) {
             return back()->with('error', 'Esta solicitud ya fue ejecutada.');
-        }
-
-        if ($esPersonalApoyo) {
-            $solicitud->id_autorizador = Auth::id();
-            $solicitud->fecha_autorizacion = now();
-            $solicitud->extra->id_confirmador = Auth::id();
-            $solicitud->extra->fecha_confirmacion = now();
-            $solicitud->extra->save();
         }
 
         // Registrar ejecución
@@ -238,6 +232,12 @@ class ExtrasController extends Controller
     public function confirmar($id, NotificadorSolicitudService $notificador, Request $request)
     {
         $solicitud = Solicitud::findOrFail($id);
+
+        abort_unless(Auth::user()->can('Extra_confirmar'), 403);
+
+        if ($solicitud->extra->tipo_extra !== 'Personal de apoyo') {
+            return back()->with('error', 'El registro de Auxiliar Contable aplica solo a Personal de apoyo.');
+        }
 
         // Verificar si la solicitud ya está confirmada o no está pendiente
         if ($solicitud->estado !== 'aprobada') {

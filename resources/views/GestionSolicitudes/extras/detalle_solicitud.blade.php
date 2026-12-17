@@ -206,6 +206,7 @@
                             
                             @if($solicitud->estado == 'pendiente')
                                         @can('Extra_aprobar')
+                                    @if(!auth()->user()->hasRole('Auxiliar contable'))
                                         <!-- Aprobar con modal -->
                                         <button class="btn btn-sm btn-success mb-2 mb-sm-0 me-sm-2 d-flex align-items-center justify-content-center"
                                                 style="width: 36px; height: 36px;"
@@ -214,8 +215,10 @@
                                                 onclick="setAccionAndSolicitudId('aprobar', {{ $solicitud->id }})">
                                             <i class="fa fa-check"></i>
                                         </button>
+                                        @endif
                                         @endcan
                                         @can('Extra_reprobar')
+                                        @if(!auth()->user()->hasRole('Auxiliar contable'))
                                         <!-- Rechazar con modal -->
                                         <button class="btn btn-sm btn-danger mb-2 mb-sm-0 me-sm-2 d-flex align-items-center justify-content-center"
                                                 style="width: 36px; height: 36px;"
@@ -224,17 +227,18 @@
                                                 onclick="setAccionAndSolicitudId('rechazar', {{ $solicitud->id }})">
                                             <i class="fa fa-times"></i>
                                         </button>
+                                        @endif
                                         @endcan
                             @endif
                             @can('Extra_confirmar')
-                                @if ($solicitud->estado === 'aprobada' && !$solicitud->ejecucion)
+                                @if ($solicitud->extra?->tipo_extra === 'Personal de apoyo' && $solicitud->estado === 'aprobada' && !$solicitud->ejecucion)
                                     <button type="button" class="btn btn-success btn-sm" data-bs-toggle="modal" data-bs-target="#modalConfirmar{{ $solicitud->id }}">
                                         Confirmar
                                     </button>
                                 @endif
                             @endcan
                             @can('Extra_ejecutar')
-                                @if ($solicitud->estado === 'confirmada' && !$solicitud->ejecucion)
+                                @if (($solicitud->extra?->tipo_extra === 'Personal de apoyo' ? $solicitud->estado === 'confirmada' : $solicitud->estado === 'aprobada') && !$solicitud->ejecucion)
                                     <button type="button" class="btn btn-success btn-sm" data-bs-toggle="modal" data-bs-target="#modalEjecutar{{ $solicitud->id }}">
                                         Ejecutar
                                     </button>

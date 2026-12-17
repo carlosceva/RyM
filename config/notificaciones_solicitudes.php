@@ -228,6 +228,9 @@ return [
         'confirmar' => [
             'destinatarios' => ['permiso:Extra_ejecutar'],
         ],
+        'caja_ejecutar' => [
+            'destinatarios' => ['permiso:Extra_ejecutar'],
+        ],
         'reprobar' => [
             'condiciones' => [
                 'default' => ['creador'],
